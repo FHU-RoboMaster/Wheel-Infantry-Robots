@@ -10,6 +10,7 @@
 
 #include "bsp_can.h"
 #include "can.h"
+#include "can_device.h"
 #include "chassis_dynamics.h"
 #include "dj_motor_ctrl.h"
 #include "pid_location.h"
@@ -19,14 +20,13 @@
 /* VT13 task owns the decoded command and updates it periodically. */
 extern vt13_t* vt13;
 
-/* 底盘电机总线与实例 */
-dj_motor_bus_t chassis_bus;
+/* 底盘电机总线（复用 CAN2 共享总线）与实例 */
+static dj_motor_bus_t* chassis_bus;
 dj_motor_t chassis_motors[4];
 
 /* 速度环 PID 实例 */
 static PIDInstance pid_speed[4];
 
-static err_t chassis_bus_init_result;
 static err_t chassis_init_result[4];
 
 /* 底盘状态与目标速度 */
@@ -39,26 +39,11 @@ static float torque_ff_current[4];
  * @return OK 或错误码
  */
 err_t chassis_control_init(void) {
-  LOG_DEBUG("底盘计算", "开始初始化 VT13 底盘 CAN 总线和电机");
-  /* 获取 CAN2 的 BSP 对象（假设 CAN2 用于底盘） */
-  BSP_CAN_t can_id = BSP_CAN_get_id(CAN2);
-  if (can_id == BSP_CAN_ID_ERROR) {
-    LOG_ERROR("底盘计算", "未找到 VT13 底盘 CAN2 对象");
-    return NOT_FOUND;
-  }
-
-  STM32CAN_t* can2 = STM32CAN_GetInstance(can_id);
-  if (can2 == NULL) {
-    LOG_ERROR("底盘计算", "VT13 底盘 CAN2 控制块为空");
-    return PTR_NULL;
-  }
-
-  /* 初始化底盘总线 */
-  chassis_bus_init_result = dj_motor_bus_init(&chassis_bus, can2);
-  if (chassis_bus_init_result != OK) {
-    LOG_ERROR("底盘计算", "VT13 底盘总线初始化失败，错误码=%d",
-              (int)chassis_bus_init_result);
-    return chassis_bus_init_result;
+  LOG_DEBUG("底盘计算", "开始初始化 VT13 底盘 CAN 电机（复用 CAN2 共享总线）");
+  chassis_bus = can_device_get_can2_dj_bus();
+  if (chassis_bus == NULL) {
+    LOG_ERROR("底盘计算", "VT13 CAN2 共享 DJI 总线未初始化");
+    return STATE_ERR;
   }
 
   /* 初始化四个 M3508 底盘电机（控制组 0x200）
@@ -69,7 +54,7 @@ err_t chassis_control_init(void) {
    *   右后轮 RR = 1 号电机
    * reversed 参数根据实际机械安装方向设置 */
   chassis_init_result[0] =
-      dj_motor_init(&chassis_motors[CHASSIS_MOTOR_FL], &chassis_bus,
+      dj_motor_init(&chassis_motors[CHASSIS_MOTOR_FL], chassis_bus,
                     DJ_MOTOR_M3508, 4, false); /* 左前轮 = 4 号 */
   if (chassis_init_result[0] != OK) {
     LOG_ERROR("底盘计算", "VT13 左前电机初始化失败，错误码=%d",
@@ -78,7 +63,7 @@ err_t chassis_control_init(void) {
   }
 
   chassis_init_result[1] =
-      dj_motor_init(&chassis_motors[CHASSIS_MOTOR_FR], &chassis_bus,
+      dj_motor_init(&chassis_motors[CHASSIS_MOTOR_FR], chassis_bus,
                     DJ_MOTOR_M3508, 3, false); /* 右前轮 = 3 号 */
   if (chassis_init_result[1] != OK) {
     LOG_ERROR("底盘计算", "VT13 右前电机初始化失败，错误码=%d",
@@ -87,7 +72,7 @@ err_t chassis_control_init(void) {
   }
 
   chassis_init_result[2] =
-      dj_motor_init(&chassis_motors[CHASSIS_MOTOR_RL], &chassis_bus,
+      dj_motor_init(&chassis_motors[CHASSIS_MOTOR_RL], chassis_bus,
                     DJ_MOTOR_M3508, 2, false); /* 左后轮 = 2 号 */
   if (chassis_init_result[2] != OK) {
     LOG_ERROR("底盘计算", "VT13 左后电机初始化失败，错误码=%d",
@@ -96,7 +81,7 @@ err_t chassis_control_init(void) {
   }
 
   chassis_init_result[3] =
-      dj_motor_init(&chassis_motors[CHASSIS_MOTOR_RR], &chassis_bus,
+      dj_motor_init(&chassis_motors[CHASSIS_MOTOR_RR], chassis_bus,
                     DJ_MOTOR_M3508, 1, false); /* 右后轮 = 1 号 */
   if (chassis_init_result[3] != OK) {
     LOG_ERROR("底盘计算", "VT13 右后电机初始化失败，错误码=%d",
@@ -157,8 +142,12 @@ static void chassis_stop(void) {
   chassis_control_state_.command.vy = 0.0f;
   chassis_control_state_.command.wz = 0.0f;
 
+  if ((chassis_bus == NULL) || !chassis_bus->initialized) {
+    return;
+  }
+
   /* 使用 zero_and_flush 安全停机（推荐的停机方式） */
-  dj_motor_zero_and_flush(&chassis_bus, DJ_MOTOR_GROUP_200);
+  dj_motor_zero_and_flush(chassis_bus, DJ_MOTOR_GROUP_200);
 }
 
 static void chassis_control(void) {

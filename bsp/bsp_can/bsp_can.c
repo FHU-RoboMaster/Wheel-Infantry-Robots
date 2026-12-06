@@ -18,6 +18,45 @@ static _Atomic uint8_t bsp_can_tx_fault_reported;
 #endif
 
 /**
+ * 临界区 BASEPRI 屏蔽阈值（数值越小优先级越高）。
+ * 默认对齐 FreeRTOS configMAX_SYSCALL_INTERRUPT_PRIORITY（抢占优先级 5 = 0x50），
+ * 屏蔽任务切换与优先级 ≥ 5 的外设中断（含 CAN1/CAN2），同时不延迟 0~4 级高实时中断。
+ */
+#ifndef BSP_CAN_CRITICAL_BASEPRI
+#ifdef __NVIC_PRIO_BITS
+#define BSP_CAN_CRITICAL_BASEPRI (5U << (8U - __NVIC_PRIO_BITS))
+#else
+#define BSP_CAN_CRITICAL_BASEPRI (0x50U)
+#endif
+#endif
+
+/**
+ * @brief 进入极短 BASEPRI 临界区（RTOS 无关，不阻塞高优先级 0~4 硬件中断）
+ */
+static uint32_t BSP_CAN_enter_critical(void) {
+#if defined(__CORTEX_M) && (__CORTEX_M >= 3U)
+  const uint32_t basepri = __get_BASEPRI();
+  __set_BASEPRI_MAX(BSP_CAN_CRITICAL_BASEPRI);
+  return basepri;
+#else
+  const uint32_t primask = __get_PRIMASK();
+  __disable_irq();
+  return primask;
+#endif
+}
+
+/**
+ * @brief 退出临界区，恢复原 BASEPRI（或 PRIMASK）状态
+ */
+static void BSP_CAN_exit_critical(uint32_t state) {
+#if defined(__CORTEX_M) && (__CORTEX_M >= 3U)
+  __set_BASEPRI(state);
+#else
+  __set_PRIMASK(state);
+#endif
+}
+
+/**
  * @brief 硬件外设基址 → 逻辑 CAN ID
  *
  * 根据编译期启用的 CAN 宏逐项比对。
@@ -139,9 +178,6 @@ static err_t BSP_CAN_send_std_data(CAN_HandleTypeDef* can_handle,
   if ((size > BSP_CAN_DATA_SIZE) || (std_id > 0x7FFU)) {
     return OUT_OF_RANGE;
   }
-  if (HAL_CAN_GetTxMailboxesFreeLevel(can_handle) == 0U) {
-    return BUSY;
-  }
 
   CAN_TxHeaderTypeDef tx_header = {0};
   uint32_t used_mailbox = 0U;
@@ -151,10 +187,17 @@ static err_t BSP_CAN_send_std_data(CAN_HandleTypeDef* can_handle,
   tx_header.DLC = (uint32_t)size;
   tx_header.TransmitGlobalTime = DISABLE;
 
-  return (HAL_CAN_AddTxMessage(can_handle, &tx_header, (uint8_t*)data,
-                               &used_mailbox) == HAL_OK)
-             ? OK
-             : FAILED;
+  /* 临界区保护空闲邮箱查询与发送提交，防止多任务并发发送产生邮箱竞争。 */
+  const uint32_t lock_state = BSP_CAN_enter_critical();
+  err_t result = OK;
+  if (HAL_CAN_GetTxMailboxesFreeLevel(can_handle) == 0U) {
+    result = BUSY;
+  } else if (HAL_CAN_AddTxMessage(can_handle, &tx_header, (uint8_t*)data,
+                                  &used_mailbox) != HAL_OK) {
+    result = FAILED;
+  }
+  BSP_CAN_exit_critical(lock_state);
+  return result;
 }
 
 // ==================== 对象初始化与订阅 ====================
