@@ -35,16 +35,22 @@ static const CAN_FilterTypeDef can2_filter = {
     .FilterBank = 14,
     .SlaveStartFilterBank = 14};
 
-/* CAN2：4 台底盘 M3508 与 DM IMU；CAN1：发射机构与云台共享 DJI 总线。 */
+/* CAN2：共享 DJI 总线（底盘 4 台 M3508 等）与 DM IMU；CAN1：发射与云台共享 DJI 总线。 */
 static STM32CAN_t can2_instance;
 static STM32CAN_t can1_instance;
 /* CAN1 共享 DJI 总线：避免发射机构与云台各自建 bus 互相覆写 0x1FF 控制组。 */
 static dj_motor_bus_t can1_dj_bus;
+/* CAN2 共享 DJI 总线：供底盘及后续挂在 CAN2 上的 DJI 电机共用，避免同组互相覆写。 */
+static dj_motor_bus_t can2_dj_bus;
 /* IMU 对象由本模块持有，任务通过 getter 函数访问。 */
 static IMUCAN_t imu_can_instance;
 
 dj_motor_bus_t* can_device_get_can1_dj_bus(void) {
   return can1_dj_bus.initialized ? &can1_dj_bus : NULL;
+}
+
+dj_motor_bus_t* can_device_get_can2_dj_bus(void) {
+  return can2_dj_bus.initialized ? &can2_dj_bus : NULL;
 }
 
 /**
@@ -83,7 +89,13 @@ err_t CAN_RegisterAllDevices(void) {
     return status;
   }
 
-  /* CAN2：IMU RX 回调 + 底盘总线回调 + 4 台 M3508。 */
+  /* CAN2 共享 DJI 总线（供底盘及后续 CAN2 电机共用，防止同控制组互相覆写）。 */
+  status = dj_motor_bus_init(&can2_dj_bus, &can2_instance);
+  if (status != OK) {
+    return status;
+  }
+
+  /* CAN2：IMU RX 回调 + 底盘 4 台 M3508（复用 can2_dj_bus）。 */
   status = imu_can_init(&imu_can_instance, &can2_instance, 0x01u, 0x11u);
   if (status != OK) {
     return status;

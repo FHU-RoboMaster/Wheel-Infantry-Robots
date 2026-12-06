@@ -49,6 +49,15 @@ IMUCAN_t* can_device_get_imu(void);
  */
 dj_motor_bus_t* can_device_get_can1_dj_bus(void);
 
+/**
+ * @brief 获取 CAN2 共享 DJI 电机总线对象（供底盘及后续 CAN2 DJI 电机共用）。
+ *
+ * 同一物理 CAN2 上统一共用单个 dj_motor_bus_t，避免后续新增模块各自建 bus
+ * 导致同控制组互相覆写或重复占用 RX 订阅槽。
+ * @return 已初始化的 CAN2 DJI 总线指针；未初始化时返回 NULL。
+ */
+dj_motor_bus_t* can_device_get_can2_dj_bus(void);
+
 #ifdef __cplusplus
 }
 #endif
