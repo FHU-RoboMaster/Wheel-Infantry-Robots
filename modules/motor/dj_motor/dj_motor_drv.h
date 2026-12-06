@@ -24,7 +24,7 @@
  *         返回 PTR_NULL。
  *
  * 推导规则见 dj_motor_def.h 文件头中的地址表。GM6020 使用 0x204+ID 作为反馈 ID，
- * 控制组为 0x1FF 或 0x2FF（本仓库不使用 0x1FE/0x2FE）。
+ * 电压控制组为 0x1FF / 0x2FF，电流控制组（DJ_MOTOR_GM6020_CURRENT）为 0x1FE / 0x2FE。
  */
 err_t dj_motor_drv_derive_route(dj_motor_type_e type, uint8_t device_id,
                                 dj_motor_route_t *route);
@@ -34,7 +34,7 @@ err_t dj_motor_drv_derive_route(dj_motor_type_e type, uint8_t device_id,
  * @param type 电机型号。
  * @return 限幅绝对值；未知型号返回 0。
  *
- * M3508 为 ±16384，M2006 为 ±10000，GM6020 为 ±30000。
+ * M3508 为 ±16384，M2006 为 ±10000，GM6020 电压环为 ±30000，GM6020 电流环为 ±16384。
  */
 int16_t dj_motor_drv_command_limit(dj_motor_type_e type);
 
