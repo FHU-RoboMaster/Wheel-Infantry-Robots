@@ -10,6 +10,7 @@
 
 #include "bsp_can.h"
 #include "can.h"
+#include "can_device.h"
 #include "convert.h"
 #include "dj_motor_ctrl.h"
 #include "pid_incremental.h"
@@ -19,10 +20,9 @@
 /* VT13 task owns the decoded command and updates it periodically. */
 extern vt13_t* vt13;
 
-/* 发射机构电机总线与实例 */
-static dj_motor_bus_t shoot_bus;
+/* 发射机构电机总线（复用 CAN1 共享总线）与实例 */
+static dj_motor_bus_t* shoot_bus;
 static dj_motor_t shoot_motors[3];
-static err_t shoot_bus_init_result;
 static err_t shoot_init_result[3];
 /* 速度环 PID 实例：三台电机各一个 */
 static PIDInstance_jie pid_speed[3];
@@ -34,27 +34,11 @@ static PIDInstance_jie pid_location;
  * @return OK 或错误码
  */
 err_t shoot_control_init(void) {
-  LOG_DEBUG("发射计算", "开始初始化 VT13 发射 CAN 总线和电机");
-  /* 获取 CAN1 的 BSP 对象（假设 CAN1 用于发射机构，与云台同总线）
-   * CAN2 上底盘已占用 0x200 控制组的 1-4 号电机，发射机构不能复用同组 ID */
-  BSP_CAN_t can_id = BSP_CAN_get_id(CAN1);
-  if (can_id == BSP_CAN_ID_ERROR) {
-    LOG_ERROR("发射计算", "未找到 VT13 发射 CAN1 对象");
-    return NOT_FOUND;
-  }
-
-  STM32CAN_t* can1 = STM32CAN_GetInstance(can_id);
-  if (can1 == NULL) {
-    LOG_ERROR("发射计算", "VT13 发射 CAN1 控制块为空");
-    return PTR_NULL;
-  }
-
-  /* 初始化发射机构总线 */
-  shoot_bus_init_result = dj_motor_bus_init(&shoot_bus, can1);
-  if (shoot_bus_init_result != OK) {
-    LOG_ERROR("发射计算", "VT13 发射总线初始化失败，错误码=%d",
-              (int)shoot_bus_init_result);
-    return shoot_bus_init_result;
+  LOG_DEBUG("发射计算", "开始初始化 VT13 发射 CAN 电机（复用 CAN1 共享总线）");
+  shoot_bus = can_device_get_can1_dj_bus();
+  if (shoot_bus == NULL) {
+    LOG_ERROR("发射计算", "VT13 CAN1 共享 DJI 总线未初始化");
+    return STATE_ERR;
   }
 
   /* 初始化发射机构电机（控制组 0x200）
@@ -64,7 +48,7 @@ err_t shoot_control_init(void) {
    *   拨弹电机 = 3 号电机（M2006，速度位置双环）
    * reversed 参数根据实际机械安装方向设置 */
   shoot_init_result[0] =
-      dj_motor_init(&shoot_motors[0], &shoot_bus, DJ_MOTOR_M3508, 1,
+      dj_motor_init(&shoot_motors[0], shoot_bus, DJ_MOTOR_M3508, 1,
                     false); /* 左摩擦轮 = 1 号 */
   if (shoot_init_result[0] != OK) {
     LOG_ERROR("发射计算", "VT13 左摩擦轮初始化失败，错误码=%d",
@@ -73,7 +57,7 @@ err_t shoot_control_init(void) {
   }
 
   shoot_init_result[1] =
-      dj_motor_init(&shoot_motors[1], &shoot_bus, DJ_MOTOR_M3508, 2,
+      dj_motor_init(&shoot_motors[1], shoot_bus, DJ_MOTOR_M3508, 2,
                     false); /* 右摩擦轮 = 2 号 */
   if (shoot_init_result[1] != OK) {
     LOG_ERROR("发射计算", "VT13 右摩擦轮初始化失败，错误码=%d",
@@ -82,7 +66,7 @@ err_t shoot_control_init(void) {
   }
 
   shoot_init_result[2] =
-      dj_motor_init(&shoot_motors[2], &shoot_bus, DJ_MOTOR_M2006, 3,
+      dj_motor_init(&shoot_motors[2], shoot_bus, DJ_MOTOR_M2006, 3,
                     false); /* 拨弹电机 = 3 号 */
   if (shoot_init_result[2] != OK) {
     LOG_ERROR("发射计算", "VT13 拨弹电机初始化失败，错误码=%d",
@@ -147,8 +131,11 @@ void dj_motor_pid_control_location(uint8_t motor_id, float target_angle) {
  * @details 将所有发射电机的命令清零并立即发送
  */
 static void shoot_stop(void) {
+  if ((shoot_bus == NULL) || !shoot_bus->initialized) {
+    return;
+  }
   /* 发射机构所有电机（ID 1-3）都在 0x200 控制组，只需清空该组 */
-  dj_motor_zero_and_flush(&shoot_bus, DJ_MOTOR_GROUP_200);
+  dj_motor_zero_and_flush(shoot_bus, DJ_MOTOR_GROUP_200);
 }
 
 void Shoot_Mode(void) {

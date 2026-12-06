@@ -1,6 +1,7 @@
 #pragma once
 
 #include "comp_cmd.h"
+#include "dj_motor_def.h"
 #include "imu_can.h"
 
 #ifdef __cplusplus
@@ -38,6 +39,15 @@ err_t CAN_StartAll(void);
  * @return IMU 对象指针。
  */
 IMUCAN_t* can_device_get_imu(void);
+
+/**
+ * @brief 获取 CAN1 共享 DJI 电机总线对象（供发射与云台共用）。
+ *
+ * 同一物理 CAN1 上必须共用单个 dj_motor_bus_t，避免不同子模块各自维护
+ * 0x1FF 控制组导致相互清零对方槽位。
+ * @return 已初始化的 CAN1 DJI 总线指针；未初始化时返回 NULL。
+ */
+dj_motor_bus_t* can_device_get_can1_dj_bus(void);
 
 #ifdef __cplusplus
 }

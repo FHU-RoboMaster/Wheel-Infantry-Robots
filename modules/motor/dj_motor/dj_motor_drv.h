@@ -100,7 +100,7 @@ float dj_motor_drv_rpm_to_rad_s(dj_motor_type_e type, int16_t rpm);
 /**
  * @brief 打包并发送指定控制组的 8 字节标准数据帧。
  * @param can 已初始化且可发送的 BSP CAN 设备。
- * @param group 控制组 ID（0x200 / 0x1FF / 0x2FF）。
+ * @param group 控制组 ID（0x200 / 0x1FE / 0x1FF / 0x2FE / 0x2FF）。
  * @param commands 四槽命令；未使用槽填 0。
  * @return STM32CAN_Send() 的返回值；参数非法时返回 PTR_NULL 或 ARG_ERR。
  *
@@ -112,7 +112,7 @@ err_t dj_motor_drv_send_group(STM32CAN_t *can, dj_motor_group_e group,
 /**
  * @brief 将控制组枚举映射为 bus->groups[] 下标。
  * @param group 控制组 ID。
- * @return 0 对应 0x200，1 对应 0x1FF，2 对应 0x2FF；非法组返回 0xFF。
+ * @return 0:0x200、1:0x1FE、2:0x1FF、3:0x2FE、4:0x2FF；非法组返回 0xFF。
  */
 uint8_t dj_motor_drv_group_index(dj_motor_group_e group);
 
